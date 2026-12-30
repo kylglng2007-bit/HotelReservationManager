@@ -333,7 +333,7 @@ void addReservation() {
 	printf("Reservation added (ID: %s).\n", r.reservationId);
 }
 
-// DONE: Search Reservation — implemented O(1) Reservation ID lookup via hashSearch() and Customer Name lookup via mergeSort(..., SORT_BY_NAME) + binarySearchByName() (with duplicate-name selection).
+/* === Search Function === */
 void searchReservation() {
 	if (reservationCount == 0) {
 		printf("No reservations found.\n");
@@ -507,7 +507,7 @@ void searchReservation() {
 	}
 }
 
-// DONE: Update Reservation — implemented menu-driven field updates with input validation and billing recalculation (hashTable remains valid since reservationId and index are unchanged).
+/* === Update Function === */
 void updateReservation(int reservationIndex) {
 	if (reservationIndex < 0 || reservationIndex >= reservationCount) {
 		printf("Error: Invalid reservation index.\n");
@@ -737,7 +737,7 @@ void updateReservation(int reservationIndex) {
 	} while (fieldChoice != 7);
 }
 
-// DONE: Delete Reservation — implemented confirmed deletion with hashDelete(), shift-left compaction, and hashUpdateIndex()/rebuildHashTable() synchronization.
+/* === Delete Function === */
 void deleteReservation(int reservationIndex) {
 	if (reservationIndex < 0 || reservationIndex >= reservationCount) {
 		printf("Error: Invalid reservation index.\n");
@@ -1168,7 +1168,6 @@ void seedReservations() {
 }
 
 /* === WAITLIST QUEUE FUNCTIONS === */
-// DONE: Waitlist Queue (enqueue, dequeue, isQueueEmpty, isQueueFull, displayQueue)
 
 void initQueue() {
 	waitlist.front = 0;
