@@ -116,7 +116,9 @@ void addReservation() {
 			if (sscanf(r.checkInDate, "%2d-%2d-%2d", &mm, &dd, &yy) == 3 &&
 				r.checkInDate[2] == '-' && r.checkInDate[5] == '-' &&
 				mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && yy >= 0 && yy <= 99) {
+
 				validDate = 1;
+
 			}
 		}
 		while (getchar() != '\n');
@@ -167,7 +169,23 @@ void addReservation() {
 	
 	// TODO: bali parang validation dito need.
 	//       (1) based on room type check mo isang room kung occupied ba sya sa date-range na i rereserve. for example if 5 days reservation and so sample i ccheck mo from feb 5-10 kung occupied ba. if yes then check mo next room until ma check mo lahat
-	//       (2) if may room na hindi occupied at the given date-range, set mo ung room na un as roomNumber ng reservation. if all occupied then ask mo if gusto nila i QUEUE sila for that day in case na ma free up or return to menu if ayaw na
+	
+	for (int i = 0; i < reservationCount; i++) {
+
+		cnt = 0
+		int cmm = 0, cdd = 0, cyy = 0, mm = 0, dd = 0, yy = 0;
+		
+		sscanf(reservations[i].checkInDate, "%2d-%2d-%2d", &cmm, &cdd, &cyy);
+		sscanf(r.checkInDate, "%2d-%2d-%2d", &mm, &dd, &yy);
+
+		/* (2) if may room na hindi occupied at the given date-range, 
+		 * set mo ung room na un as roomNumber ng reservation. 
+		 * if all occupied then ask mo if gusto nila i QUEUE sila for that day
+		 * in case na ma free up or return to menu if ayaw na
+		*/
+
+	}
+
 
 	// 6. Ask for customer name
 	do {
