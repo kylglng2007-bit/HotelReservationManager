@@ -1,8 +1,10 @@
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define MAX_RESERVATIONS 100
+#define HASH_TABLE_SIZE 211 // Prime number > 2x MAX_RESERVATIONS to minimize collisions
 
 /* ====== STRUCTURES ====== */
 
@@ -14,16 +16,38 @@ typedef struct {
 	int roomNumber;
 	char customerName[50];
 	char phoneNumber[12];
-	char discountType[50]; 
+	char discountType[50];
 	float subtotal;
 	float discountAmt;
 	float totalDue;
 } Reservation;
 
+// Hash table slot state for linear probing with tombstones
+typedef enum {
+	HASH_EMPTY = 0,
+	HASH_OCCUPIED = 1,
+	HASH_DELETED = 2
+} HashSlotState;
+
+// Hash table entry mapping reservationId -> index in reservations[]
+typedef struct {
+	char key[50];
+	int arrayIndex;
+	HashSlotState state;
+} HashEntry;
+
+// Sort options for Merge Sort display
+typedef enum {
+	SORT_BY_NAME = 1,
+	SORT_BY_CHECKIN_DATE = 2
+} SortCriteria;
+
 // Create an array of structures and count of reservations
 Reservation reservations[MAX_RESERVATIONS];
 int reservationCount = 0;
 int nextReservationId = 1;
+
+HashEntry hashTable[HASH_TABLE_SIZE];
 
 /* ====== FORWARD DECLARATIONS ====== */
 
@@ -34,32 +58,50 @@ void updateReservation(int reservationIndex);
 void deleteReservation(int reservationIndex);
 void displayReservations();
 
+// HASH TABLE FUNCTIONS
+void initHashTable();
+unsigned int hashFunction(const char *key);
+int hashInsert(const char *reservationId, int arrayIndex);
+int hashSearch(const char *reservationId);
+int hashDelete(const char *reservationId);
+int hashUpdateIndex(const char *reservationId, int newArrayIndex);
+void rebuildHashTable();
+
+// SORTING & SEARCHING ALGORITHMS
+int compareStringsIgnoreCase(const char *a, const char *b);
+void toUpperCaseStr(char *str);
+int dateToSortKey(const char *dateStr);
+int compareReservations(int idxA, int idxB, SortCriteria criteria);
+void merge(int indices[], int left, int mid, int right, SortCriteria criteria);
+void mergeSort(int indices[], int left, int right, SortCriteria criteria);
+int binarySearchByName(const int sortedIndices[], int count, const char *targetName);
+
 // OTHER FUNCTIONS
 void seedReservations();
 
 int main() {
-	
-	// SEEDS SAMPLE RESERVATIONS
+
+	initHashTable();
 	seedReservations();
-	
+
 	int choice;
-	
+
 	do {
-		
+
 		printf("\n||=== HOTEL RESERVATION MANAGER ===||\n");
 		printf("[1] Add Reservation\n");
 		printf("[2] Search / Manage Reservation\n");
 		printf("[3] Display Reservations\n");
 		printf("[4] Exit Program\n");
 		printf("Please enter your choice: ");
-		
+
 		if (scanf("%d", &choice) != 1 || choice > 4 || choice < 1) {
 			printf("Invalid Input: Please Enter a valid integer.\n");
-			while (getchar() != '\n'); 
+			while (getchar() != '\n');
 			choice = 0;
 			continue;
 		}
-		
+
 		switch(choice){
 			case 1: {
 				printf("\n|| === Add Reservation ===||\n");
@@ -81,20 +123,20 @@ int main() {
 				break;
 			}
 		}
-		
+
 	} while(choice != 4);
-	
+
 	return 0;
 }
 
 /* === CRUD FUNCTIONS === */
 void addReservation() {
-	
+
 	int roomChoice = 0;
 	int hasDiscount = 0;
 	int discountChoice = 0;
 	float roomRate = 0.0f;
-	
+
 	if (reservationCount >= MAX_RESERVATIONS) {
 		printf("Storage full: cannot hold more reservations in memory.\n");
 		return;
@@ -103,7 +145,6 @@ void addReservation() {
 	Reservation r = {0};
 
 	// 1. Generate reservation ID
-	// TODO: pede to mapalitan depende sa hash table, kung ano mas convenient sainyo.
 	snprintf(r.reservationId, sizeof(r.reservationId), "RES-%03d", nextReservationId++);
 
 	// 2. Ask for check-in date
@@ -164,7 +205,7 @@ void addReservation() {
 	} while (r.daysStay <= 0);
 
 	// 5. Check for available rooms
-	
+
 	// TODO: bali parang validation dito need.
 	//       (1) based on room type check mo isang room kung occupied ba sya sa date-range na i rereserve. for example if 5 days reservation and so sample i ccheck mo from feb 5-10 kung occupied ba. if yes then check mo next room until ma check mo lahat
 	//       (2) if may room na hindi occupied at the given date-range, set mo ung room na un as roomNumber ng reservation. if all occupied then ask mo if gusto nila i QUEUE sila for that day in case na ma free up or return to menu if ayaw na
@@ -207,7 +248,7 @@ void addReservation() {
 		printf("[1] Yes (20%% off)\n");
 		printf("[2] No\n");
 		printf("Enter Choice: ");
-		
+
 		if (scanf("%d", &hasDiscount) != 1 || (hasDiscount != 1 && hasDiscount != 2)) {
 			printf("Invalid input. Enter 1 for Yes or 2 for No.\n");
 			while (getchar() != '\n');
@@ -223,7 +264,7 @@ void addReservation() {
 			printf("[1] PWD (20%% off)\n");
 			printf("[2] Senior (20%% off)\n");
 			printf("Enter Discount Type: ");
-			
+
 			if (scanf("%d", &discountChoice) != 1 || (discountChoice != 1 && discountChoice != 2)) {
 				printf("Invalid input. Enter 1 for PWD or 2 for Senior.\n");
 				while (getchar() != '\n');
@@ -238,8 +279,7 @@ void addReservation() {
 		}
 	}
 
-	// 10. Computation 
-	
+	// 10. Computation
 	r.subtotal = roomRate * r.daysStay;
 	if (hasDiscount == 1) {
 		r.discountAmt = r.subtotal * 0.20f;
@@ -248,17 +288,19 @@ void addReservation() {
 	}
 	r.totalDue = r.subtotal - r.discountAmt;
 
-	// TODO: insert sa hash index dito, basically i cconnect mo ung data sa hash table. ket lakihan nyo na capacity ng hash table para mas maiwasan collision hassle dagdag linked list pa para ma resolve.
-	
+	int newIndex = reservationCount;
 	reservations[reservationCount++] = r;
+	if (!hashInsert(r.reservationId, newIndex)) {
+		printf("Warning: Reservation %s could not be indexed for quick lookup.\n", r.reservationId);
+	}
 	printf("Reservation added (ID: %s).\n", r.reservationId);
 }
 
 void searchReservation() {
-	// TODO: create merge sort function and binary search algorithms, this satisfies the algorithm part
-	
-	// bali mangyayari dito is gagamit ng hash table for fast lookups instead of array searching
-	// if tama pagkakaintindi ko dapat ang laman ng hash table is ung key(reservationId) and ung index ng reservationId na yon, parang kunwari (RES-004, 3) meaning ung data ng RES-004 ay nasa index 3 ng reservations array
+	// TODO: (Groupmate) Wire up the search prompt using the ready-made helpers below:
+	//       - hashSearch(reservationId) for fast O(1) lookup by Reservation ID
+	//       - mergeSort(..., SORT_BY_NAME) + binarySearchByName(...) for lookup by Customer Name
+	//       Set foundIndex to the matched reservations[] index.
 
 	int foundIndex = -1; // Placeholder hanggat di pa nagagawa ung block para sa index
 
@@ -299,10 +341,13 @@ void searchReservation() {
 void updateReservation (int reservationIndex) {
 	// TODO: (Dependent on SearchReservation) pwede nyo itanong sa user if anong part usto nila i update menu-style then switch case nalang kaso based on selection nila.
 	//        Since hash tables ay magiging based sa reservationId i dont think na may magbabago sa hashtables upon updating info.
+	(void)reservationIndex;
 }
 
 void deleteReservation (int reservationIndex) {
 	// TODO: (Dependent on SearchReservation) well basically delete, though mag mmatter din ata to sa hash tables so yeah kayo na dito.
+	//        Ready-made helpers: hashDelete(deletedId), hashUpdateIndex(movedId, newIndex), or rebuildHashTable().
+	(void)reservationIndex;
 }
 
 void displayReservations() {
@@ -311,9 +356,38 @@ void displayReservations() {
 		return;
 	}
 
+	int sortChoice = 0;
+	do {
+		printf("Display Order:\n");
+		printf("[1] Sort by Customer Name\n");
+		printf("[2] Sort by Check-in Date\n");
+		printf("[3] Default Order\n");
+		printf("Enter Choice: ");
+
+		if (scanf("%d", &sortChoice) != 1 || sortChoice < 1 || sortChoice > 3) {
+			printf("Invalid Input: Enter 1, 2, or 3.\n");
+			while (getchar() != '\n');
+			sortChoice = 0;
+		}
+	} while (sortChoice < 1 || sortChoice > 3);
+
+	// Sort an array of indices so reservations[] and hashTable indices remain untouched
+	int indices[MAX_RESERVATIONS];
 	for (int i = 0; i < reservationCount; i++) {
-		Reservation r = reservations[i];
-		printf("[%d] %s | Room %d (%s) | %s | %s | %s | %d days | %s | Total: %.2f\n",
+		indices[i] = i;
+	}
+
+	if (sortChoice == 1 || sortChoice == 2) {
+		mergeSort(indices, 0, reservationCount - 1, (SortCriteria)sortChoice);
+	}
+
+	printf("\n+-----+---------+-------+----------+----------------------+-------------+----------+------+----------+------------+\n");
+	printf("| No. | ID      | Room  | Type     | Customer Name        | Phone       | Check-In | Days | Discount | Total Due  |\n");
+	printf("+-----+---------+-------+----------+----------------------+-------------+----------+------+----------+------------+\n");
+
+	for (int i = 0; i < reservationCount; i++) {
+		Reservation r = reservations[indices[i]];
+		printf("| %3d | %-7s | %5d | %-8s | %-20.20s | %-11s | %-8s | %4d | %-8s | %10.2f |\n",
 			i + 1,
 			r.reservationId,
 			r.roomNumber,
@@ -326,13 +400,260 @@ void displayReservations() {
 			r.totalDue
 		);
 	}
+
+	printf("+-----+---------+-------+----------+----------------------+-------------+----------+------+----------+------------+\n");
+	printf("Total Reservations: %d\n", reservationCount);
+}
+
+/* === HASH TABLE FUNCTIONS === */
+
+void initHashTable() {
+	for (int i = 0; i < HASH_TABLE_SIZE; i++) {
+		hashTable[i].key[0] = '\0';
+		hashTable[i].arrayIndex = -1;
+		hashTable[i].state = HASH_EMPTY;
+	}
+}
+
+// DJB2 hash function mapped to [0, HASH_TABLE_SIZE - 1]
+unsigned int hashFunction(const char *key) {
+	unsigned long hash = 5381;
+	int c;
+	while ((c = (unsigned char)*key++) != 0) {
+		hash = ((hash << 5) + hash) + (unsigned long)toupper(c);
+	}
+	return (unsigned int)(hash % HASH_TABLE_SIZE);
+}
+
+// Inserts (reservationId -> arrayIndex) using linear probing; returns 1 on success, 0 if full
+int hashInsert(const char *reservationId, int arrayIndex) {
+	unsigned int idx = hashFunction(reservationId);
+	int firstDeleted = -1;
+
+	for (int i = 0; i < HASH_TABLE_SIZE; i++) {
+		unsigned int probe = (idx + (unsigned int)i) % HASH_TABLE_SIZE;
+
+		if (hashTable[probe].state == HASH_OCCUPIED) {
+			if (compareStringsIgnoreCase(hashTable[probe].key, reservationId) == 0) {
+				hashTable[probe].arrayIndex = arrayIndex;
+				return 1;
+			}
+		} else if (hashTable[probe].state == HASH_DELETED) {
+			if (firstDeleted == -1) {
+				firstDeleted = (int)probe;
+			}
+		} else {
+			int target = (firstDeleted != -1) ? firstDeleted : (int)probe;
+			strncpy(hashTable[target].key, reservationId, sizeof(hashTable[target].key) - 1);
+			hashTable[target].key[sizeof(hashTable[target].key) - 1] = '\0';
+			toUpperCaseStr(hashTable[target].key);
+			hashTable[target].arrayIndex = arrayIndex;
+			hashTable[target].state = HASH_OCCUPIED;
+			return 1;
+		}
+	}
+
+	if (firstDeleted != -1) {
+		strncpy(hashTable[firstDeleted].key, reservationId, sizeof(hashTable[firstDeleted].key) - 1);
+		hashTable[firstDeleted].key[sizeof(hashTable[firstDeleted].key) - 1] = '\0';
+		toUpperCaseStr(hashTable[firstDeleted].key);
+		hashTable[firstDeleted].arrayIndex = arrayIndex;
+		hashTable[firstDeleted].state = HASH_OCCUPIED;
+		return 1;
+	}
+
+	return 0;
+}
+
+// Returns array index in reservations[] if found, or -1 if not found
+int hashSearch(const char *reservationId) {
+	unsigned int idx = hashFunction(reservationId);
+
+	for (int i = 0; i < HASH_TABLE_SIZE; i++) {
+		unsigned int probe = (idx + (unsigned int)i) % HASH_TABLE_SIZE;
+
+		if (hashTable[probe].state == HASH_EMPTY) {
+			return -1;
+		}
+		if (hashTable[probe].state == HASH_OCCUPIED &&
+			compareStringsIgnoreCase(hashTable[probe].key, reservationId) == 0) {
+			return hashTable[probe].arrayIndex;
+		}
+	}
+
+	return -1;
+}
+
+// Marks an entry as deleted (tombstone) so probing chains remain intact; returns 1 if removed
+int hashDelete(const char *reservationId) {
+	unsigned int idx = hashFunction(reservationId);
+
+	for (int i = 0; i < HASH_TABLE_SIZE; i++) {
+		unsigned int probe = (idx + (unsigned int)i) % HASH_TABLE_SIZE;
+
+		if (hashTable[probe].state == HASH_EMPTY) {
+			return 0;
+		}
+		if (hashTable[probe].state == HASH_OCCUPIED &&
+			compareStringsIgnoreCase(hashTable[probe].key, reservationId) == 0) {
+			hashTable[probe].key[0] = '\0';
+			hashTable[probe].arrayIndex = -1;
+			hashTable[probe].state = HASH_DELETED;
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+// Updates the stored reservations[] index for an existing reservationId; returns 1 if updated
+int hashUpdateIndex(const char *reservationId, int newArrayIndex) {
+	unsigned int idx = hashFunction(reservationId);
+
+	for (int i = 0; i < HASH_TABLE_SIZE; i++) {
+		unsigned int probe = (idx + (unsigned int)i) % HASH_TABLE_SIZE;
+
+		if (hashTable[probe].state == HASH_EMPTY) {
+			return 0;
+		}
+		if (hashTable[probe].state == HASH_OCCUPIED &&
+			compareStringsIgnoreCase(hashTable[probe].key, reservationId) == 0) {
+			hashTable[probe].arrayIndex = newArrayIndex;
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+// Convenience helper to rebuild the entire hash table from reservations[0..reservationCount-1]
+void rebuildHashTable() {
+	initHashTable();
+	for (int i = 0; i < reservationCount; i++) {
+		hashInsert(reservations[i].reservationId, i);
+	}
+}
+
+/* === SORTING & SEARCHING ALGORITHMS === */
+
+// Portable case-insensitive string comparison
+int compareStringsIgnoreCase(const char *a, const char *b) {
+	while (*a != '\0' && *b != '\0') {
+		int ca = tolower((unsigned char)*a);
+		int cb = tolower((unsigned char)*b);
+		if (ca != cb) {
+			return ca - cb;
+		}
+		a++;
+		b++;
+	}
+	return tolower((unsigned char)*a) - tolower((unsigned char)*b);
+}
+
+void toUpperCaseStr(char *str) {
+	for (int i = 0; str[i] != '\0'; i++) {
+		str[i] = (char)toupper((unsigned char)str[i]);
+	}
+}
+
+// Converts MM-DD-YY into YYMMDD integer so chronological comparison works accurately
+int dateToSortKey(const char *dateStr) {
+	int mm = 0, dd = 0, yy = 0;
+	if (sscanf(dateStr, "%2d-%2d-%2d", &mm, &dd, &yy) == 3) {
+		return yy * 10000 + mm * 100 + dd;
+	}
+	return 0;
+}
+
+int compareReservations(int idxA, int idxB, SortCriteria criteria) {
+	const Reservation *a = &reservations[idxA];
+	const Reservation *b = &reservations[idxB];
+	int cmp = 0;
+
+	switch (criteria) {
+		case SORT_BY_NAME:
+			cmp = compareStringsIgnoreCase(a->customerName, b->customerName);
+			break;
+		case SORT_BY_CHECKIN_DATE: {
+			int dateA = dateToSortKey(a->checkInDate);
+			int dateB = dateToSortKey(b->checkInDate);
+			if (dateA < dateB) cmp = -1;
+			else if (dateA > dateB) cmp = 1;
+			break;
+		}
+	}
+
+	// Tie-breaker by Reservation ID for deterministic ordering
+	if (cmp == 0) {
+		cmp = compareStringsIgnoreCase(a->reservationId, b->reservationId);
+	}
+	return cmp;
+}
+
+void merge(int indices[], int left, int mid, int right, SortCriteria criteria) {
+	int leftLen = mid - left + 1;
+	int rightLen = right - mid;
+
+	int leftArr[MAX_RESERVATIONS];
+	int rightArr[MAX_RESERVATIONS];
+
+	for (int i = 0; i < leftLen; i++) {
+		leftArr[i] = indices[left + i];
+	}
+	for (int j = 0; j < rightLen; j++) {
+		rightArr[j] = indices[mid + 1 + j];
+	}
+
+	int i = 0, j = 0, k = left;
+	while (i < leftLen && j < rightLen) {
+		if (compareReservations(leftArr[i], rightArr[j], criteria) <= 0) {
+			indices[k++] = leftArr[i++];
+		} else {
+			indices[k++] = rightArr[j++];
+		}
+	}
+
+	while (i < leftLen) {
+		indices[k++] = leftArr[i++];
+	}
+	while (j < rightLen) {
+		indices[k++] = rightArr[j++];
+	}
+}
+
+void mergeSort(int indices[], int left, int right, SortCriteria criteria) {
+	if (left >= right) {
+		return;
+	}
+	int mid = left + (right - left) / 2;
+	mergeSort(indices, left, mid, criteria);
+	mergeSort(indices, mid + 1, right, criteria);
+	merge(indices, left, mid, right, criteria);
+}
+
+// Binary search over sortedIndices (sorted by SORT_BY_NAME); returns position in sortedIndices or -1
+int binarySearchByName(const int sortedIndices[], int count, const char *targetName) {
+	int low = 0;
+	int high = count - 1;
+
+	while (low <= high) {
+		int mid = low + (high - low) / 2;
+		int cmp = compareStringsIgnoreCase(reservations[sortedIndices[mid]].customerName, targetName);
+
+		if (cmp == 0) {
+			return mid;
+		} else if (cmp < 0) {
+			low = mid + 1;
+		} else {
+			high = mid - 1;
+		}
+	}
+
+	return -1;
 }
 
 /* === SEED SAMPLE VALUES (FOR TESTING) === */
 void seedReservations() {
-	
-	// TODO: also seed nyo dito ung hash table entries para sa sa mga samples pag nagawa nyo na ung data struct.
-	
 	if (reservationCount > 0) {
 		return;
 	}
@@ -344,11 +665,13 @@ void seedReservations() {
 	};
 
 	for (int i = 0; i < 3 && reservationCount < MAX_RESERVATIONS; i++) {
+		int idx = reservationCount;
 		reservations[reservationCount++] = sample[i];
+		hashInsert(reservations[idx].reservationId, idx);
 	}
 
 	nextReservationId = reservationCount + 1;
 }
 
-// add nyo nalang ung other functions na need nyo after (ex: ung enqueue, dequeue, check ng queue na data structure) 
-// wag nyo lang kalimutan na i comment ung /* === Category === */ para malinis ung pagkaka segregate ng functions pag binasa.
+/* === WAITLIST QUEUE (TODO - Groupmate) === */
+// TODO: Implement enqueue, dequeue, isQueueEmpty, and displayQueue here.
