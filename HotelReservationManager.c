@@ -2,10 +2,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define MAX_RESERVATIONS 100
 #define HASH_TABLE_SIZE 211 // Prime number > 2x MAX_RESERVATIONS to minimize collisions
 #define MAX_WAITLIST 50
+#define ROOMS_PER_TYPE 5
 
 /* ====== STRUCTURES ====== */
 
@@ -108,6 +110,8 @@ void clearInputBuffer();
 float getRoomRate(const char *roomType);
 void recalculateTotals(Reservation *r);
 void printReservationDetails(const Reservation *r);
+time_t getTimestamp(const char *dateStr, int daysOffset);
+void getRoomRange(const char *roomType, int *start, int *end);
 
 int main() {
 	
@@ -173,7 +177,7 @@ void addReservation() {
 	int hasDiscount = 0;
 	int discountChoice = 0;
 	float roomRate = 0.0f;
-	
+
 	if (reservationCount >= MAX_RESERVATIONS) {
 		printf("Storage full: cannot hold more reservations in memory.\n");
 		return;
@@ -245,25 +249,66 @@ void addReservation() {
 
 	// 5. Check for available rooms
 	
-	// TODO: bali parang validation dito need.
-	//       (1) based on room type check mo isang room kung occupied ba sya sa date-range na i rereserve. for example if 5 days reservation and so sample i ccheck mo from feb 5-10 kung occupied ba. if yes then check mo next room until ma check mo lahat
+	// DONE: bali parang validation dito need.
+	/* (1) based on room type check mo isang room kung occupied ba sya
+	 * sa date-range na i rereserve. for example if 5 days reservation
+	 * and so sample i ccheck mo from feb 5-10 kung occupied ba.
+	 * if yes then check mo next room until ma check mo lahat
 	
-	for (int i = 0; i < reservationCount; i++) {
 
-		cnt = 0
-		int cmm = 0, cdd = 0, cyy = 0, mm = 0, dd = 0, yy = 0;
-		
-		sscanf(reservations[i].checkInDate, "%2d-%2d-%2d", &cmm, &cdd, &cyy);
-		sscanf(r.checkInDate, "%2d-%2d-%2d", &mm, &dd, &yy);
+	 * (2) if may room na hindi occupied at the given date-range, 
+	 * set mo ung room na un as roomNumber ng reservation. 
+	 * if all occupied then ask mo if gusto nila i QUEUE sila for that day
+	 * in case na ma free up or return to menu if ayaw na
+	*/
 
-		/* (2) if may room na hindi occupied at the given date-range, 
-		 * set mo ung room na un as roomNumber ng reservation. 
-		 * if all occupied then ask mo if gusto nila i QUEUE sila for that day
-		 * in case na ma free up or return to menu if ayaw na
-		*/
+	int startRoom, endRoom;
+	getRoomRange(r.roomType, &startRoom, &endRoom);
 
+	time_t newStart = getTimestamp(r.checkInDate, 0);
+	time_t newEnd = getTimestamp(r.checkInDate, r.daysStay);
+
+	int assignedRoom = -1;
+	int isWaitlist = 0;
+
+	for (int room = startRoom; room < endRoom; room++) {
+		int available = 1;
+		for (int i = 0; i < reservationCount; i++) {
+			if (reservations[i].roomNumber != room) continue;
+
+			time_t exStart = getTimestamp(reservations[i].checkInDate, 0);
+			time_t exEnd = getTimestamp(reservations[i].checkInDate, reservations[i].daysStay);
+
+			if (newStart < exEnd && exStart < newEnd) {
+				available = 0;
+				break;
+			}
+		}
+		if (available) {
+			assignedRoom = room;
+			break;
+		}
 	}
 
+	if (assignedRoom != -1) {
+		r.roomNumber = assignedRoom;
+	} else {
+		char choice;
+		printf("The dates of %s rooms are occupied. Join waitlist? (Y/N)", r.roomType);
+		scanf(" %c", &choice);
+
+		if (toupper(choice) != 'Y') {
+			printf("Reservation cancelled. Returning to menu\n");
+			return;
+		}
+
+		if (isQueueFull()) {
+			printf("Sorry, the waitlist is currently full.\n");
+			return;
+		}
+
+		isWaitlist = 1;
+	}
 
 	// 6. Ask for customer name
 	do {
@@ -296,6 +341,22 @@ void addReservation() {
 			r.phoneNumber[0] = '\0';
 		}
 	} while (strlen(r.phoneNumber) != 11);
+
+	// Waitlist continuation
+
+	if (isWaitlist == 1) {
+		WaitlistEntry entry = {0};
+		strcpy(entry.customerName, r.customerName);
+		strcpy(entry.phoneNumber, r.phoneNumber);
+		strcpy(entry.checkInDate, r.checkInDate);
+		strcpy(entry.roomType, r.roomType);
+		entry.daysStay = r.daysStay;
+
+		enqueue(entry);
+		printf("Added to waitlist.\n");
+
+		return;
+	}
 
 	// 8 & 9. Discount eligibility and type
 	do {
@@ -1170,13 +1231,16 @@ void seedReservations() {
 		return;
 	}
 
-	Reservation sample[3] = {
-		{"RES-001", "01-10-27", "Deluxe",   2, 101, "Juan Dela Cruz", "09171234567", "None",   5000.0f,    0.0f, 5000.0f},
-		{"RES-002", "01-12-27", "Suite",    3, 204, "Maria Santos",   "09189876543", "Senior", 12000.0f, 2400.0f, 9600.0f},
-		{"RES-003", "01-15-27", "Standard", 1, 105, "Pedro Reyes",    "09195551234", "PWD",    2500.0f,  500.0f, 2000.0f}
+	Reservation sample[6] = {
+		{"RES-001", "01-10-27", "Deluxe",   2, 201, "Juan Dela Cruz", "09171234567", "None",   5000.0f,    0.0f, 5000.0f},
+		{"RES-002", "01-12-27", "Suite",    3, 304, "Maria Santos",   "09189876543", "Senior", 12000.0f, 2400.0f, 9600.0f},
+		{"RES-003", "01-15-27", "Standard", 1, 105, "Pedro Reyes",    "09195551234", "PWD",    2500.0f,  500.0f, 2000.0f},
+		{"RES-004", "01-10-27", "Deluxe",   2, 202, "Juan Dela Cruz", "09171234567", "None",   5000.0f,    0.0f, 5000.0f},
+		{"RES-005", "01-10-27", "Deluxe",   2, 203, "Juan Dela Cruz", "09171234567", "None",   5000.0f,    0.0f, 5000.0f},
+		{"RES-006", "01-10-27", "Deluxe",   2, 204, "Juan Dela Cruz", "09171234567", "None",   5000.0f,    0.0f, 5000.0f}
 	};
 
-	for (int i = 0; i < 3 && reservationCount < MAX_RESERVATIONS; i++) {
+	for (int i = 0; i < 6 && reservationCount < MAX_RESERVATIONS; i++) {
 		int idx = reservationCount;
 		reservations[reservationCount++] = sample[i];
 		hashInsert(reservations[idx].reservationId, idx);
@@ -1409,3 +1473,32 @@ void manageWaitlist() {
 	} while (choice != 4);
 }
 
+// getTimestamp: corrects time
+time_t getTimestamp(const char *dateStr, int daysOffset) {
+	struct tm t = {0};
+	int mm = 0, dd = 0, yy = 0;
+	sscanf(dateStr, "%2d-%2d-%2d", &mm, &dd, &yy);
+	
+	t.tm_mon = mm;
+	t.tm_mday = dd + daysOffset;
+	t.tm_year = yy;
+
+	return mktime(&t);
+}
+
+// getRoomrange: returns range of rooms
+void getRoomRange(const char *roomType, int *start, int *end) {
+	if (compareStringsIgnoreCase(roomType, "Standard") == 0) {
+		*start = 101;
+		*end = 100 + ROOMS_PER_TYPE;
+	} else if (compareStringsIgnoreCase(roomType, "Deluxe") == 0) {
+		*start = 201;
+		*end = 200 + ROOMS_PER_TYPE;
+	} else if (compareStringsIgnoreCase(roomType, "Suite") == 0) {
+		*start = 301;
+		*end = 300 + ROOMS_PER_TYPE;
+	} else {
+		*start = -1;
+		*end = -1;
+	}
+}
